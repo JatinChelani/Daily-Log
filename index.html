@@ -53,16 +53,26 @@ header{display:flex;align-items:center;justify-content:space-between;gap:12px;pa
 .sr{position:relative;flex:1}.sr .ic{position:absolute;left:14px;top:14px;color:var(--mut);pointer-events:none}.sr input{padding-left:42px!important}
 .chip{display:inline-flex;align-items:center;gap:6px}.chip .ic{width:14px;height:14px}
 /* the only glass: floating tab bar and toast */
-nav{position:fixed;z-index:20;top:calc(14px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;padding:4px;border-radius:99px;
+nav{position:fixed;z-index:20;top:calc(14px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;padding:4px;border-radius:99px}
+nav::before{content:"";position:absolute;inset:0;z-index:-1;border-radius:99px;
 background:color-mix(in srgb,var(--bg) 52%,color-mix(in srgb,var(--ink) 16%,transparent));-webkit-backdrop-filter:blur(24px) saturate(1.4);backdrop-filter:blur(24px) saturate(1.4);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 16%,transparent),0 10px 30px #0005}
 nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:72px;height:52px;border-radius:99px;color:color-mix(in srgb,var(--ink) 82%,var(--bg));text-decoration:none;font-size:13px;line-height:1;font-weight:500}
 nav a svg{width:20px;height:20px;fill:currentColor}
 nav a:hover{color:var(--ink)}
 nav,nav a{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 nav a[aria-current]{cursor:grab}nav.slide,nav.slide a{cursor:grabbing}
-nav.hold>i{scale:1.07 1.1;background:color-mix(in srgb,var(--bg) 62%,color-mix(in srgb,var(--ink) 26%,transparent));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 24%,transparent)}nav.slide>i{transition:scale .2s,background-color .2s!important}
 nav a{position:relative;flex:1 1 auto}nav a[aria-current]{color:var(--ink);font-weight:600}
-nav>i{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/5);border-radius:99px;background:color-mix(in srgb,var(--bg) 78%,transparent);transform:translateX(calc(var(--i,0)*100%));transition:transform .36s cubic-bezier(.3,1.2,.4,1),scale .2s,background-color .2s}
+nav>i{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/5);border-radius:99px;background:color-mix(in srgb,var(--bg) 78%,transparent);translate:calc(var(--i,0)*100%);transition:translate .36s cubic-bezier(.3,1.2,.4,1),scale .42s cubic-bezier(.3,1.7,.4,1),background-color .2s,box-shadow .2s}
+/* touch reaches past the bar's edge */
+nav::after{content:"";position:absolute;inset:-14px -12px;z-index:-1;border-radius:99px}
+/* held: the highlight lifts into a glass lens bigger than the bar, and magnifies what it covers */
+nav>i::before,nav>i::after{content:"";position:absolute;inset:0;border-radius:inherit;opacity:0;transition:opacity .2s}
+nav>i::before{background:radial-gradient(70% 46% at 50% 4%,#fff6,transparent),radial-gradient(60% 34% at 50% 100%,#fff3,transparent);box-shadow:inset 5px 0 9px -5px #6fe3ffb0,inset -5px 0 9px -5px #ff9fd6b0,inset 0 -5px 9px -5px #fff7,inset 0 4px 8px -4px #fff9}
+nav>i::after{padding:1.25px;background:linear-gradient(145deg,#fffe,#fff4 32%,#fff2 62%,#fffb);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0)}
+nav.hold>i{scale:calc(1.24 + var(--s,0)) calc(1.36 - var(--s,0)*.7);background:color-mix(in srgb,#fff 20%,transparent);-webkit-backdrop-filter:blur(3px) saturate(1.9) brightness(1.25);backdrop-filter:blur(3px) saturate(1.9) brightness(1.25);box-shadow:0 10px 26px #0007,0 2px 6px #0004;transition:translate .13s cubic-bezier(.2,.8,.3,1),scale .26s cubic-bezier(.3,1.5,.4,1),background-color .2s,box-shadow .2s}
+nav.hold>i::before,nav.hold>i::after{opacity:1}
+nav a:nth-of-type(1){--n:0}nav a:nth-of-type(2){--n:1}nav a:nth-of-type(3){--n:2}nav a:nth-of-type(4){--n:3}nav a:nth-of-type(5){--n:4}
+nav a{transition:scale .2s cubic-bezier(.3,1.4,.4,1)}nav.hold a{scale:calc(1 + .17*max(0,1 - max(var(--i) - var(--n),var(--n) - var(--i))))}
 main{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;max-width:1440px;margin:auto;padding:0 24px 56px}
 .card{border-radius:var(--rad);padding:20px;display:flex;flex-direction:column;gap:12px;background:var(--card)}
 .hot{background:none;align-items:center;text-align:center}
@@ -234,7 +244,7 @@ dialog{margin-bottom:max(12px,env(safe-area-inset-bottom));max-height:86dvh;--ou
 @media(max-height:480px){main{padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}}
 @media(pointer:coarse){.keys{display:none}}
 @media(prefers-reduced-motion:reduce){*,::before,::after,::backdrop{transition:none!important;animation:none!important}}
-@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){nav{background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none}:root{--mut:color-mix(in srgb,var(--ink) 85%,var(--bg));--line:color-mix(in srgb,var(--ink) 32%,transparent)}}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){nav::before{background:var(--card);-webkit-backdrop-filter:none;backdrop-filter:none}nav.hold>i{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none;box-shadow:0 0 0 2px var(--ink)}nav.hold>i::before,nav.hold>i::after{opacity:0}:root{--mut:color-mix(in srgb,var(--ink) 85%,var(--bg));--line:color-mix(in srgb,var(--ink) 32%,transparent)}}
 </style>
 </head>
 <body>
@@ -626,11 +636,16 @@ document.addEventListener('pointercancel',()=>{if(sw?.on){const d=sw.d;dx(0);gli
 let nd=null,slid=false;const NV=$('#nav');
 NV.addEventListener('dragstart',e=>e.preventDefault());
 NV.addEventListener('contextmenu',e=>{if(nd)e.preventDefault()});
-NV.addEventListener('click',e=>{if(slid){slid=false;e.preventDefault();e.stopPropagation()}},true);
-NV.addEventListener('pointerdown',e=>{slid=false;if(nd||e.button||!e.isPrimary||!e.target.closest('a[aria-current]'))return;nd={id:e.pointerId,x:e.clientX,i:NAV.findIndex(n=>n[0]===view),w:NV.querySelector('i').offsetWidth,on:false};NV.classList.add('hold')});
-NV.addEventListener('pointermove',e=>{if(!nd||e.pointerId!==nd.id)return;const dx=e.clientX-nd.x;if(!nd.on){if(Math.abs(dx)<4)return;nd.on=slid=true;NV.classList.add('slide');try{NV.setPointerCapture(nd.id)}catch{}}
- const p=clamp(nd.i+dx/nd.w,0,NAV.length-1),v=NAV[Math.round(p)][0];if(v!==view){history.replaceState(null,'','#'+v);go(v);buzz(6)}NV.style.setProperty('--i',p)});
-const drop=e=>{if(!nd||e.pointerId!==nd.id||e.type==='lostpointercapture'&&e.target!==NV)return;nd=null;NV.classList.remove('hold','slide');NV.style.setProperty('--i',NAV.findIndex(n=>n[0]===view));setTimeout(()=>{slid=false},50)};
+const tabAt=x=>{const b=NV.getBoundingClientRect(),n=NAV.length;return clamp(Math.floor((x-b.left-4)/((b.width-8)/n)),0,n-1)},tabNow=()=>NAV.findIndex(n=>n[0]===view);
+const tabTo=p=>{const v=NAV[Math.round(p)][0];if(v!==view){history.replaceState(null,'','#'+v);go(v);buzz(6)}NV.style.setProperty('--i',p)};
+/* the lens comes to whichever tab is held, then follows */
+const grab=()=>{if(!nd||nd.up)return;nd.up=true;clearTimeout(nd.tm);NV.classList.add('hold');if(nd.i!==tabNow()){slid=true;tabTo(nd.i)}};
+NV.addEventListener('click',e=>{if(slid){slid=false;e.preventDefault();e.stopPropagation();return}if(!e.target.closest('a'))NV.querySelectorAll('a')[tabAt(e.clientX)].click()},true);
+NV.addEventListener('pointerdown',e=>{slid=false;if(nd||e.button||!e.isPrimary)return;const i=tabAt(e.clientX);nd={id:e.pointerId,x:e.clientX,lx:e.clientX,lt:e.timeStamp,i,w:NV.querySelector('i').offsetWidth,on:false};if(i===tabNow())grab();else nd.tm=setTimeout(grab,160)});
+NV.addEventListener('pointermove',e=>{if(!nd||e.pointerId!==nd.id)return;const dx=e.clientX-nd.x;if(!nd.on){if(Math.abs(dx)<5)return;nd.on=slid=true;grab();NV.classList.add('slide');try{NV.setPointerCapture(nd.id)}catch{}}
+ const sp=Math.abs(e.clientX-nd.lx)/Math.max(8,e.timeStamp-nd.lt);nd.lx=e.clientX;nd.lt=e.timeStamp;if(!calm.matches){NV.style.setProperty('--s',Math.min(.24,sp*.16).toFixed(3));clearTimeout(nd.st);nd.st=setTimeout(()=>NV.style.setProperty('--s',0),70)}
+ tabTo(clamp(nd.i+dx/nd.w,0,NAV.length-1))});
+const drop=e=>{if(!nd||e.pointerId!==nd.id||e.type==='lostpointercapture'&&e.target!==NV)return;clearTimeout(nd.tm);clearTimeout(nd.st);nd=null;NV.style.setProperty('--s',0);NV.classList.remove('hold','slide');NV.style.setProperty('--i',NAV.findIndex(n=>n[0]===view));setTimeout(()=>{slid=false},50)};
 for(const t of['pointerup','pointercancel','lostpointercapture'])NV.addEventListener(t,drop);
 
 look();go(location.hash.slice(1)||'today');
