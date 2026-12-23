@@ -293,7 +293,7 @@ function look(){const s=set(),t=TH[s.look]||TH.Ember,bg=hex(s.bg)||t[0],ink=hex(
 
 /* ---------- store: one entry per item, newest write wins ---------- */
 const LS='daybook.v1';
-let E={},sample=true,owner=null,ready=!window.claude,live=null,note=window.claude?'Checking for your saved planner':'Saved in this browser';
+let E={},sample=true,owner=null,cur=0,lk=false,ready=!window.claude,live=null,note=window.claude?'Checking for your saved planner':'Saved in this browser';
 const DEF={name:'',water:8,move:30,sleep:8,pages:20,look:'Ember',ws:1,wheel:{},word:'',wordNote:'',book:''};
 const get=k=>E[k]?.v??null;
 const set=()=>({...DEF,...(get('set')||{})});
@@ -302,15 +302,17 @@ let undoS=[],tx=null;
 function put(k,v){
  if(!tx){tx=[];queueMicrotask(()=>{undoS.push(tx);if(undoS.length>60)undoS.shift();tx=null})}
  tx.push([k,E[k]?.v??null]);wr(k,v)}
-function wr(k,v){E[k]={v,t:Math.max(Date.now(),(E[k]?.t||0)+1)};if(!sample){cache();dirty.add(k);flushSoon()}paint()}
+function wr(k,v){E[k]={v,t:Math.max(Date.now(),(E[k]?.t||0)+1),u:1};DX=null;if(!sample){cacheSoon();dirty.add(k);flushSoon()}paint()}
 function edit(k,f){const v=clone(get(k)||{});f(v);put(k,v)}
 const setS=o=>edit('set',s=>Object.assign(s,o));
 function undo(){const b=undoS.pop();if(!b)return toast('Nothing to undo');b.reverse().forEach(([k,v])=>wr(k,v));look();toast('Undone')}
-function cache(){try{localStorage.setItem(LS,JSON.stringify({owner,E}))}catch{if(!live){note='This browser is blocking storage. Save a backup before you close.';paint()}}}
-try{const c=JSON.parse(localStorage.getItem(LS)||'null');if(c?.E?.set){E=c.E;owner=c.owner||null;sample=false;ready=true}}catch{}
+/* once per batch of changes, still before the browser can close the page */
+let cq=false;const cacheSoon=()=>{if(cq)return;cq=true;queueMicrotask(()=>{cq=false;if(!sample)cache()})};
+function cache(){try{localStorage.setItem(LS,JSON.stringify({owner,E,cur,lk}))}catch{if(!live){note='This browser is blocking storage. Save a backup before you close.';paint()}}}
+try{const c=JSON.parse(localStorage.getItem(LS)||'null');if(c?.E?.set){E=c.E;owner=c.owner||null;cur=num(c.cur);lk=!!c.lk;sample=false;ready=true}}catch{}
 /* online copy, used only when the page runs as a Claude artifact */
 const dirty=new Set;let busy=false,ft;
-const flushSoon=(ms=500)=>{clearTimeout(ft);ft=setTimeout(flush,ms)};
+const flushSoon=(ms=500)=>{clearTimeout(ft);ft=setTimeout(()=>live?flush():sync(),ms)};
 async function flush(){if(!live||busy||sample)return;busy=true;
  try{for(const k of[...dirty]){const e=E[k],t=e.t;await live.doc(k).set({k,v:e.v,t});if(E[k].t===t)dirty.delete(k)}note='Saved to your account';busy=false;if(dirty.size)flushSoon()}
  catch{busy=false;note='Not saved online yet. Kept in this browser, trying again.';flushSoon(8000)}paint()}
@@ -322,16 +324,78 @@ async function connect(){
  owner=id;const col=db.collection('data/users/'+id);let first=true;
  col.onSnapshot(sn=>{const fresh=!sn.metadata?.fromCache,seen=new Set,docs=sn.docs.map(d=>d.data()).filter(d=>d&&d.k);
   if(sample&&docs.some(d=>d.k==='set'&&d.v)){E={};sample=false;undoS=[]}
-  if(!sample)for(const d of docs){seen.add(d.k);const m=E[d.k];if(!m||d.t>m.t)E[d.k]={v:clone(d.v),t:d.t};else if(fresh&&d.t<m.t)dirty.add(d.k)}
+  if(!sample)for(const d of docs){seen.add(d.k);const m=E[d.k];if(!m||d.t>m.t)E[d.k]={v:clone(d.v),t:d.t};else if(fresh&&d.t<m.t)dirty.add(d.k)}DX=null;
   if(fresh&&first){first=false;live=col;clearTimeout(settle);ready=true;note='Saved to your account';if(!sample)for(const k in E)if(!seen.has(k))dirty.add(k)}
-  if(!sample)cache();if(dirty.size)flushSoon();look();paint()},()=>{clearTimeout(settle);ready=true;live=null;note='Saved in this browser only';paint()})
+  if(!sample){split();cache()}if(dirty.size)flushSoon();look();paint()},()=>{clearTimeout(settle);ready=true;live=null;note='Saved in this browser only';paint()})
  }catch{clearTimeout(settle);ready=true;note='Saved in this browser only';paint()}}
+
+/* ---------- account sync (website only): Supabase over plain fetch ----------
+   Entries carry u:1 until the account has them. Each round pulls everything after
+   the last seq seen, then pushes; the database drops writes older than its own. */
+const SB={url:'https://rvythigtihenurhzdvqu.supabase.co',key:'sb_publishable_eIlyeZ2E1kUvB_IIMUGvVw_ukAOMKtR'},SYNC=!!SB.url&&!window.claude,AK='daybook.auth';
+let au=null,again=false;
+const readAu=()=>{try{au=JSON.parse(localStorage.getItem(AK)||'null')}catch{au=null}};
+const saveAu=a=>{au=a;try{a?localStorage.setItem(AK,JSON.stringify(a)):localStorage.removeItem(AK)}catch{}};
+const sess=j=>saveAu({at:j.access_token,rt:j.refresh_token,exp:Date.now()+j.expires_in*1000,id:j.user.id,email:j.user.email});
+const unsent=()=>Object.keys(E).filter(k=>E[k].u);
+async function api(path,{body,token,headers,...o}={}){
+ const r=await fetch(SB.url+path,{method:body?'POST':'GET',...o,body:body&&JSON.stringify(body),headers:{apikey:SB.key,'Content-Type':'application/json',...(token&&{Authorization:'Bearer '+token}),...headers},signal:AbortSignal.timeout(15000)});
+ const j=await r.json().catch(()=>null);if(!r.ok)throw Object.assign(new Error(j?.msg||j?.message||'Request failed'),{status:r.status,code:j?.error_code||j?.code});return j}
+/* one tab renews the sign-in at a time; the others then read the new one */
+const token=()=>{const f=async()=>{readAu();if(!au)throw new Error('Signed out');if(au.exp>Date.now()+60000)return au.at;
+  try{sess(await api('/auth/v1/token?grant_type=refresh_token',{body:{refresh_token:au.rt}}))}catch(e){if([400,401,403].includes(e.status))saveAu(null);throw e}return au.at};
+ return navigator.locks?navigator.locks.request(AK,f):f()};
+async function sync(){if(!SYNC||!au)return;if(busy){again=true;return}busy=true;
+ const me=au.id,was=note;let ch=false;
+ try{const first=!lk,got=[];let at=cur,rows;
+  do{rows=await api(`/rest/v1/entries?select=k,v,t,seq&seq=gt.${at}&order=seq&limit=1000`,{token:await token()});got.push(...rows);if(rows.length)at=rows.at(-1).seq}while(rows.length);
+  if(au?.id!==me)return;
+  if(sample&&got.some(r=>r.k==='set'&&r.v)){E={};sample=false;undoS=[];ch=true}
+  if(!sample){
+   /* joining an account: its settings win over the ones this device was set up with */
+   for(const r of got){const m=E[r.k];if(!m||r.t>=m.t||first&&r.k==='set'){if(!m||r.t!==m.t)ch=true;E[r.k]={v:r.v,t:r.t}}}
+   DX=null;cur=at;lk=true;split();cache();
+   for(let ks=unsent();ks.length;ks=ks.slice(500)){const b=ks.slice(0,500).map(k=>({k,v:E[k].v??null,t:E[k].t}));
+    await api('/rest/v1/entries?on_conflict=user_id,k&columns=k,v,t',{body:b,token:await token(),headers:{Prefer:'resolution=merge-duplicates,return=minimal'}});
+    if(au?.id!==me)return;for(const{k,t}of b)if(E[k]?.t===t)delete E[k].u;cache()}}
+  note='Synced to '+au.email}
+ catch(e){if(e.status===401&&au)saveAu({...au,exp:0});note=au?'Kept on this device. It will sync when it can reach your account.':'Sign in again to keep syncing. Your changes are kept on this device.'}
+ finally{busy=false;if(ch)look();if(ch||note!==was)paint();if(again){again=false;flushSoon()}}}
+const SAY={invalid_credentials:'That email and password do not match.',email_not_confirmed:'Confirm your email first, using the link we sent you.',user_already_exists:'That email already has an account. Sign in instead.',email_exists:'That email already has an account. Sign in instead.',weak_password:'Pick a stronger password.',signup_disabled:'New accounts are turned off.',email_address_invalid:'That email does not look right.',email_address_not_authorized:"This email can't create an account yet."};
+const why=e=>SAY[e.code]||(e.status===429?'Too many tries. Wait a while, then try again.':e.status?'That did not work. Try again.':"Can't reach your account. Check your connection.");
+/* one dialog for both: signing in, or creating the account the first time */
+function account(isNew,email=''){dialog(`<h2>${isNew?'Create your account':'Sign in to sync'}</h2><button value="save" hidden></button><p>${isNew?'Then sign in with the same email and password on your other devices.':'Your planner stays the same on every device you sign in on.'}</p><label>Email<input type="email" name="email" required autocomplete="username" value="${esc(email)}"></label><label>Password<input type="password" name="password" required minlength="8" autocomplete="${isNew?'new':'current'}-password"${isNew?' placeholder="At least 8 characters"':''}></label><p id="dle" role="alert" style="margin:0"></p><button type="button" class="lk" data-a="${isNew?'signIn':'signUp'}" style="align-self:start">${isNew?'I already have an account':'Create an account'}</button><div class="row" style="justify-content:end"><button type="submit" class="btn" value="x" formnovalidate>Cancel</button><button class="btn pri" value="save">${isNew?'Create account':'Sign in'}</button></div>`,(v,d)=>{
+  const b=$('#dlg .pri'),err=$('#dle');if(b.disabled)return false;b.disabled=true;err.textContent='';
+  enter(isNew,d.email.trim(),d.password).catch(e=>{b.disabled=false;err.textContent=e.say||why(e)});return false})}
+const typed=()=>$('#dlg').open&&$('#dlg [name=email]')?.value||'',signIn=()=>account(false,typed()),signUp=()=>account(true,typed());
+async function enter(isNew,email,password){
+ const j=await api(isNew?'/auth/v1/signup':'/auth/v1/token?grant_type=password',{body:{email,password}});
+ if(!j?.access_token)throw{say:'Check your email for a link to confirm your account, then sign in here.'};
+ if(owner&&owner!==j.user.id)throw{say:'This device holds a planner from another account. Sign out of it first.'};
+ owner=j.user.id;if(!lk)for(const k in E)E[k].u=1;if(!sample)cache();sess(j);$('#dlg').close();toast(isNew?'Account created':'Signed in');paint();await sync();
+ if(sample)toast('Signed in. Finish setting up and it will sync.')}
+const signOut=()=>{const n=unsent().length;dialog(`<h2>Sign out?</h2><p>Your planner stays in your account and is removed from this device.</p>${n?`<p><b>${n} ${n===1?'change has':'changes have'} not synced yet and will be lost.</b> Save a backup first.</p>`:''}<div class="row" style="justify-content:end"><button class="btn" value="x">Cancel</button><button class="btn pri" value="out">Sign out</button></div>`,()=>{
+ if(au)fetch(SB.url+'/auth/v1/logout?scope=local',{method:'POST',keepalive:true,headers:{apikey:SB.key,Authorization:'Bearer '+au.at}}).catch(()=>{});
+ saveAu(null);try{localStorage.removeItem(LS);sessionStorage.clear()}catch{}location.reload()})};
+if(SYNC){readAu();if(au)note='Checking your account';else if(owner)note='Sign in again to keep syncing. Your changes are kept on this device.';
+ addEventListener('online',()=>sync());document.addEventListener('visibilitychange',()=>sync());setInterval(()=>{if(!document.hidden)sync()},30000);
+ addEventListener('storage',e=>{if(e.key!==AK)return;const o=au?.id;readAu();if(au?.id!==o)location.reload()})}
 
 /* ---------- days, events, habits ---------- */
 let D=today(),T=D;
-const mk=d=>'m-'+d.slice(0,7);
-const day=d=>get(mk(d))?.[d]||{};
-const setDay=(d,f)=>edit(mk(d),m=>{f(m[d]??={})});
+/* each thing logged is its own entry, d-2026-12-20-water or d-2026-12-20-hab-<habit>, so two devices can log the same day.
+   As a Claude artifact a month stays one entry, m-2026-12, because its database caps the number of entries */
+let DX=null,DE=null;
+const flat=(d,y)=>{const o={};for(const f in y)if(f==='hab'||f==='done')for(const k in y[f])o[`d-${d}-${f}-${k}`]=y[f][k];else o[`d-${d}-${f}`]=y[f];return o};
+function dayMap(){if(DX&&DE===E)return DX;DX={};DE=E;for(const k in E){const v=E[k].v;if(v==null)continue;if(k.startsWith('m-'))Object.assign(DX,v);if(!k.startsWith('d-'))continue;
+ const y=DX[k.slice(2,12)]??={},r=k.slice(13),i=r.indexOf('-');if(i<0)y[r]=v;else(y[r.slice(0,i)]??={})[r.slice(i+1)]=v}return DX}
+const day=d=>dayMap()[d]||{};
+const setDay=(d,f)=>{if(window.claude)return edit('m-'+d.slice(0,7),m=>{f(m[d]??={})});const y=clone(day(d)),a=flat(d,y);f(y);const b=flat(d,clone(y));for(const k in{...a,...b})if(JSON.stringify(a[k]??null)!==JSON.stringify(b[k]??null))put(k,b[k]??null)};
+/* older versions of the website kept months too */
+function split(){if(window.claude)return;for(const m of Object.keys(E)){const e=E[m];if(!m.startsWith('m-')||!e.v)continue;
+ for(const d in e.v)for(const[k,v]of Object.entries(flat(d,e.v[d])))if(v!=null&&!E[k]){E[k]={v,t:e.t,u:1};dirty.add(k)}
+ E[m]={v:null,t:e.t+1,u:1};dirty.add(m);DX=null}}
+if(!sample){split();cache()}
 function occ(e,d){if(!e.date||d<e.date||e.skip?.includes(d))return false;const r=e.rep;
  if(!r)return e.date===d;if(r.type==='week')return r.days.includes(dow(d));if(r.type==='month')return e.date.slice(8)===d.slice(8);return e.date.slice(5)===d.slice(5)}
 const evs=d=>all('ev').filter(e=>occ(e,d)).sort((a,b)=>(a.time??-1)-(b.time??-1));
@@ -402,7 +466,7 @@ setup(){if(!ready)return[card('setup','<p class="mut" style="margin:auto">Checki
  const p=ob.p,s=set(),n=ob.pick.length,step=(t,sub)=>`<div class="when">${ticks((p+1)/3)}<small>Set up</small><b>${p+1} of 3</b></div><h1 class="ot" id="obh" tabindex="-1">${t}</h1><p class="os">${sub}</p>`,
  foot=(t,x='')=>`<div class="of"><button class="btn pri go">${t}</button><div class="row">${p?'<button type="button" class="lk" data-a="obBack">Back</button>':''}${x}<button type="button" class="lk" data-a="obSkip">${p?'Skip the rest':'Skip setup'}</button></div></div>`;
  return[card('setup',`<form data-f="ob">${p===0?step('Plan your <mark>day</mark>','Daybook turns today into one big number: the things you have left. Check them off until it reaches zero.')
-  +`<label class="ob1">What should we call you?<input id="obname" data-o="name" value="${esc(ob.name)}" autocomplete="given-name" enterkeyhint="next" placeholder="Your name"></label>${web&&ios&&!alone()?'<p class="tip"><b>On iPhone?</b> Tap Share, then Add to Home Screen first, and set up in the installed app. It keeps its own data.</p>':''}`+foot('Continue','<button type="button" class="lk" data-a="restore">Restore a backup</button><input type="file" id="file" accept=".json,application/json" hidden>')
+  +`<label class="ob1">What should we call you?<input id="obname" data-o="name" value="${esc(ob.name)}" autocomplete="given-name" enterkeyhint="next" placeholder="Your name"></label>${web&&ios&&!alone()?'<p class="tip"><b>On iPhone?</b> Tap Share, then Add to Home Screen first, and set up in the installed app. It keeps its own data.</p>':''}`+foot('Continue',(SYNC&&!au?'<button type="button" class="lk" data-a="signIn">Sign in</button>':'')+'<button type="button" class="lk" data-a="restore">Restore a backup</button><input type="file" id="file" accept=".json,application/json" hidden>')
  :p===1?step('Pick your <mark>habits</mark>','Choose what you want to repeat every day. You can change the days later.')
   +`<div class="pk">${[...IDEAS,...ob.own].map(h=>{const on=ob.pick.includes(h);return`<button type="button" data-a="obPick" data-k="${esc(h)}" aria-pressed="${on}">${ic(on?'check':'plus')}${esc(h)}</button>`}).join('')}</div><div class="row ob1"><input id="obown" data-keep aria-label="Add your own habit" placeholder="Add your own" enterkeyhint="done" maxlength="60"><button type="button" class="btn rd" data-a="obOwn" aria-label="Add this habit">${ic('plus')}</button></div>`+foot(n?`Continue with ${n}`:'Continue')
  :step('Set your <mark>pace</mark>','These are your daily goals. Rings and bars turn green when you reach them.')
@@ -428,7 +492,7 @@ today(){const s=set(),y=day(D),sc=score(D),isT=D===T,ev=evs(D),d=pd(D),m=nowM(),
  const hb=habs(D),rest=all('hab').filter(h=>!hb.some(x=>x.k===h.k));
  const hl=h=>{const q=due(h,D);return`<li>${q?ck(y.hab?.[h.k],'hab',h.k,'Done: '+h.t):'<span style="width:28px"></span>'}<button class="hn ${q?'':'mut'}" data-a="habE" data-k="${esc(h.k)}">${esc(h.t)}</button><span class="dots" title="Last 7 days">${wk.map(x=>`<i class="${day(x).hab?.[h.k]?'on':due(h,x)?'':'na'}"></i>`).join('')}</span><span class="st" title="Streak">${run(h,D)}d</span></li>`};
  out.push(card('hab',`${hd('loop','Habits',hb.length?hb.filter(h=>y.hab?.[h.k]).length+' of '+hb.length:'')}<ul>${[...hb,...rest].map(hl).join('')||'<li class="mut">No habits yet. Start with one.</li>'}</ul><button class="btn end" data-a="habE" data-k="">${ic('plus')}Add a habit</button>`));
- const pg=num(y.pages),gg=Math.max(1,num(s.pages,20)),mo=Object.values(get(mk(D))||{}).reduce((a,x)=>a+num(x.pages),0);
+ const pg=num(y.pages),gg=Math.max(1,num(s.pages,20)),mo=Object.entries(dayMap()).reduce((a,[d,x])=>a+(d.slice(0,7)===D.slice(0,7)?num(x.pages):0),0);
  out.push(card('read',`${hd('book','Reading',mo+' pages in '+MN[d.getMonth()])}<input class="bare" id="book" data-c="set" data-k="book" value="${esc(s.book)}" placeholder="What are you reading?" aria-label="Current book"><div class="num">${pg}<small>/${gg} pages</small></div><div class="bar"><i class="${pg>=gg?'ok':''}" ${mot('width','width',Math.min(100,pg/gg*100)+'%')}></i></div><div class="row end"><button class="btn rd" data-a="pages" data-v="-1" aria-label="One page less">${ic('minus')}</button><button class="btn rd" data-a="pages" data-v="1" aria-label="One page more">${ic('plus')}</button><button class="btn" style="flex:1" data-a="pages" data-v="10">+10</button></div>`));
  const ts=all('task'),op=ts.filter(t=>!t.d);
  out.push(card('list',`${hd('list','The list',op.length+' open')}<ul>${[...op,...ts.filter(t=>t.d)].map(t=>`<li>${ck(t.d,'task',t.k,'Done: '+t.t)}<input class="bare ${t.d?'off':''}" id="${esc(t.k)}" data-c="task" data-k="${esc(t.k)}" value="${esc(t.t)}" aria-label="List item">${t.d?'':`<button class="chip" data-a="taskT" data-k="${esc(t.k)}">${isT?'Today':'This day'}</button>`}${del('rm',t.k,'Delete '+t.t)}</li>`).join('')||'<li class="mut">Nothing waiting.</li>'}</ul>${ts.some(t=>t.d)?'<button class="chip" style="align-self:start" data-a="sweep">Clear finished</button>':''}<form class="row end" data-f="list"><input id="addlist" data-keep aria-label="Add to the list" placeholder="Add to the list"><button class="btn rd" aria-label="Add">${ic('plus')}</button></form>`));
@@ -465,7 +529,7 @@ me(){const s=set(),t=TH[s.look]||TH.Ember,n=(k,l,mn,mx,st=1)=>`<label>${l}<input
  return[card('ttl','<h1>Make it <mark>yours</mark></h1>','ttl'),card('you',`${hd('me','You')}<div class="fs"><label>Name<input id="s-name" data-c="set" data-k="name" value="${esc(s.name)}" placeholder="What should it call you?"></label><label>Week starts on<select id="s-ws" data-c="setn" data-k="ws"><option value="1" ${s.ws!=0?'selected':''}>Monday</option><option value="0" ${s.ws==0?'selected':''}>Sunday</option></select></label>${n('water','Glasses of water a day',1,20)}${n('move','Minutes of movement a day',5,300,5)}${n('sleep','Hours of sleep',4,12,.5)}${n('pages','Pages a day',1,300)}</div><p class="mut keys">Keys: 1 to 5 switch screens, N adds something, Ctrl+Z undoes.</p>`),
  card('look',`${hd('sun','Look')}<div class="ths">${Object.entries(TH).map(([k,c])=>swatch(k,c,s.look)).join('')}</div><div class="fs" style="grid-template-columns:repeat(3,1fr)">${[['acc','Accent',2],['bg','Background',0],['ink','Text',1]].map(([k,l,i])=>`<label>${l}<input type="color" id="s-${k}" data-c="col" data-k="${k}" value="${hex(s[k])||t[i]}"></label>`).join('')}${[['lift','Cards',3,20,8],['field','Colour',0,100,100],['radius','Corners',0,32,24]].map(([k,l,a,b,d])=>`<label>${l}<input type="range" id="s-${k}" min="${a}" max="${b}" data-c="col" data-k="${k}" value="${num(s[k],d)}"></label>`).join('')}</div>`),
  card('ai',`${hd('spark','Set it up with Claude')}<p>Copy the prompt into a Claude chat. It asks a few questions, then gives you a block of text. Paste that here and your habits, plans and goals fill in.</p><button class="btn" style="align-self:start" data-a="setupAI">${ic('copy')}Copy the setup prompt</button><textarea id="paste" data-keep rows="4" placeholder="Paste Claude's answer here" aria-label="Claude's answer"></textarea><button class="btn pri" style="align-self:start" data-a="apply">Fill my planner</button>`),
- card('data',`${hd('copy','Your data')}<p>${esc(note)}</p><p class="mut">${window.claude?'Only you can see what you add here.':'It never leaves this device. Clearing browser data erases it, so save a backup now and then.'}</p>${inst()}<div class="row wrap end"><button class="btn" data-a="backup">${ic('up')}Save a backup</button><button class="btn" data-a="restore">${ic('down')}Restore a backup</button><input type="file" id="file" accept=".json,application/json" hidden><button class="btn" data-a="wipe">${ic('trash')}Erase everything</button></div>`)]}};
+ card('data',`${hd('copy','Your data')}<p>${esc(note)}</p><p class="mut">${window.claude?'Only you can see what you add here.':au?'Changes sync to every device you sign in on. It also works offline.':'It never leaves this device'+(SYNC?' unless you sign in to sync':'')+'. Clearing browser data erases it, so save a backup now and then.'}</p>${SYNC?`<div class="row wrap">${au?'':`<button class="btn pri" data-a="signIn">${owner?'Sign in again':'Sync your devices'}</button>`}${au||owner?'<button class="btn" data-a="signOut">Sign out</button>':''}</div>`:''}${inst()}<div class="row wrap end"><button class="btn" data-a="backup">${ic('up')}Save a backup</button><button class="btn" data-a="restore">${ic('down')}Restore a backup</button><input type="file" id="file" accept=".json,application/json" hidden><button class="btn" data-a="wipe">${ic('trash')}Erase everything</button></div>`)]}};
 
 /* ---------- painting: only changed cards, keeping focus, drafts and scroll ---------- */
 let wkStart,wkLo=7,yg=+T.slice(0,4),nid=null,nq='',seen={},held=false,want=false,rec=null,suppress=false;
@@ -546,12 +610,14 @@ function apply(txt){let j;try{j=JSON.parse(txt.slice(txt.indexOf('{'),txt.lastIn
  ar(j.goals).forEach(g=>{if(st(g?.title)){n++;put('goal-'+uid(),{t:st(g.title),o:i++,steps:ar(g.steps).map(st).filter(Boolean).map(t=>({t,d:0}))})}});
  ar(j.streaks).forEach(s=>{if(st(s?.title)){n++;put('str-'+uid(),{t:st(s.title),start:/^\d{4}-\d\d-\d\d$/.test(s.start)&&s.start<=T?s.start:T,best:0,o:i++})}});
  drafts.paste='';look();location.hash='today';toast(`Added ${n} things to your planner`,1)}
-async function backup(){const data=JSON.stringify({app:'daybook',v:1,saved:T,data:Object.fromEntries(Object.keys(E).filter(k=>E[k].v).map(k=>[k,E[k].v]))},null,1),filename='daybook-'+T+'.json';
+async function backup(){const data=JSON.stringify({app:'daybook',v:1,saved:T,data:Object.fromEntries(Object.keys(E).filter(k=>E[k].v!=null).map(k=>[k,E[k].v]))},null,1),filename='daybook-'+T+'.json';
  if(window.claude){let dl=null;try{dl=await claude.use('downloads')}catch{}if(!dl)return copy(data,'Backup copied. Paste it into a text file.');try{await dl.save({filename,data});toast('Backup saved')}catch{toast('Backup was not saved')}return}
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('Backup saved to your downloads')}
 $('#main').addEventListener('change',async e=>{if(e.target.id!=='file'||!e.target.files[0])return;const f=e.target.files[0];e.target.value='';let j;try{j=JSON.parse(await f.text());if(j.app!=='daybook'||!j.data?.set)throw 0}catch{return toast("That file isn't a Daybook backup")}
- if(sample){E={};sample=false;undoS=[]}else for(const k in E)if(E[k].v&&!(k in j.data))put(k,null);
- for(const[k,v]of Object.entries(j.data))if(/^(set|(m|ev|hab|task|str|goal|note)-[\w-]+)$/.test(k)&&v&&typeof v==='object')put(k,v);look();toast('Backup restored',undoS.length||tx)});
+ for(const m in j.data)if(/^m-\d{4}-\d\d$/.test(m)){for(const d in j.data[m]||{})Object.assign(j.data,flat(d,j.data[m][d]));delete j.data[m]}
+ if(window.claude)for(const k in j.data)if(/^d-\d{4}-\d\d-\d\d-/.test(k)){const y=(j.data['m-'+k.slice(2,9)]??={})[k.slice(2,12)]??={},r=k.slice(13),i=r.indexOf('-');if(i<0)y[r]=j.data[k];else(y[r.slice(0,i)]??={})[r.slice(i+1)]=j.data[k];delete j.data[k]}
+ if(sample){E={};sample=false;undoS=[]}else for(const k in E)if(E[k].v!=null&&!(k in j.data))put(k,null);
+ for(const[k,v]of Object.entries(j.data))if(/^d-\d{4}-\d\d-\d\d-[\w-]+$/.test(k)?v!=null:/^(set|(m|ev|hab|task|str|goal|note)-[\w-]+)$/.test(k)&&v&&typeof v==='object')put(k,v);look();toast('Backup restored',undoS.length||tx)});
 
 /* ---------- actions ---------- */
 const bump=(f,mx,st)=>v=>setDay(D,y=>{y[f]=clamp(num(y[f],0)+v,0,mx)});
@@ -560,7 +626,7 @@ const obOwn=()=>{const t=(drafts.obown||'').trim();if(!t)return false;const same
 function obDone(){const s=set(),names=[...IDEAS,...ob.own].filter(x=>ob.pick.includes(x));D=T;own({name:ob.name.trim(),look:s.look,water:ob.water,move:ob.move,sleep:ob.sleep,pages:ob.pages});
  names.forEach((t,i)=>put('hab-'+uid(),{t,days:[0,1,2,3,4,5,6],start:T,o:i}));queueMicrotask(()=>{undoS=[]});try{sessionStorage.removeItem('daybook.setup')}catch{}
  history.replaceState(null,'','#today');go('today');navigator.storage?.persist?.();toast(names.length?'Your planner is ready':'Ready. Add your first plan any time.')}
-const A={install:async()=>{const p=ask;ask=null;await p?.prompt();paint()},go:(k,v)=>{D=addD(D,+v);slide=+v;draw()},goT:()=>{slide=D<T?1:-1;D=T;draw()},jump:(k,v)=>{D=v;location.hash='today'},
+const A={signIn,signUp,signOut,install:async()=>{const p=ask;ask=null;await p?.prompt();paint()},go:(k,v)=>{D=addD(D,+v);slide=+v;draw()},goT:()=>{slide=D<T?1:-1;D=T;draw()},jump:(k,v)=>{D=v;location.hash='today'},
  water:(k,v)=>bump('water',40)(+v),move:(k,v)=>bump('move',1440)(+v),pages:(k,v)=>bump('pages',2000)(+v),
  sleep:(k,v)=>setDay(D,y=>{y.sleep=y.sleep?clamp(y.sleep+ +v,0,16):num(set().sleep,8)}),
  mood:(k,v)=>setDay(D,y=>{y.mood=y.mood===+v?null:+v}),energy:(k,v)=>setDay(D,y=>{y.energy=y.energy===+v?null:+v}),
@@ -578,7 +644,7 @@ const A={install:async()=>{const p=ask;ask=null;await p?.prompt();paint()},go:(k
  noteN:()=>{nid='note-'+uid();nq='';put(nid,{t:'',b:'',u:Date.now()});draw();document.getElementById('nt-'+nid)?.focus()},noteO:k=>{nid=k;draw()},
  obBack:()=>obGo(-1),obNext:()=>{if(ob.p===1&&(drafts.obown||'').trim())obOwn();ob.p<2?obGo(1):obDone()},obSkip:()=>obDone(),obOwn:()=>{if(!obOwn())$('#obown').focus()},obPick:k=>{ob.pick=ob.pick.includes(k)?ob.pick.filter(x=>x!==k):[...ob.pick,k];obSave();draw()},obStep:(k,v)=>{const[,,,,a,b]=PACE.find(x=>x[0]===k);ob[k]=clamp(ob[k]+ +v,a,b);obSave();draw()},
  theme:(k,v)=>{setS({look:v,acc:null,bg:null,ink:null});look()},undo,setupAI:()=>copy(setupP(),'Prompt copied. Paste it into Claude.'),apply:()=>apply(drafts.paste||''),backup,restore:()=>$('#file').click(),
- wipe:()=>dialog(`<h2>Erase everything?</h2><p>Every plan, habit, note and logged day goes. Save a backup first if you might want them.</p><div class="row" style="justify-content:end"><button class="btn" value="x">Keep it</button><button class="btn pri" value="wipe">Erase everything</button></div>`,()=>{const s=set();for(const k in E)if(E[k].v)put(k,k==='set'?{...DEF,look:s.look}:null);look();toast('Erased',1)}),
+ wipe:()=>dialog(`<h2>Erase everything?</h2><p>Every plan, habit, note and logged day goes${au?', on all your devices':''}. Save a backup first if you might want them.</p><div class="row" style="justify-content:end"><button class="btn" value="x">Keep it</button><button class="btn pri" value="wipe">Erase everything</button></div>`,()=>{const s=set();for(const k in E)if(E[k].v!=null)put(k,k==='set'?{...DEF,look:s.look}:null);look();toast('Erased',1)}),
  planAI:()=>{const s=set();copy(`Help me plan ${goalY()}. Ask me one question at a time, then suggest a simple plan by quarter.\nMy word: ${s.word||'not chosen'}. ${s.wordNote||''}\nLife wheel, out of 10: ${Object.entries(s.wheel||{}).map(([a,b])=>a+' '+b).join(', ')||'not rated'}\nGoals:\n${all('goal').map(g=>'- '+g.t+(g.steps?.length?': '+g.steps.map(x=>x.t+(x.d?' (done)':'')).join('; '):'')).join('\n')||'none yet'}`,'Copied. Paste it into Claude.')}};
 function clearD(id){delete drafts[id];saveD();const i=document.getElementById(id);if(i)i.value=''}
 const saveD=()=>{try{sessionStorage.setItem('daybook.drafts',JSON.stringify(drafts))}catch{}};
@@ -611,7 +677,7 @@ const rel=()=>{const d=dr;dr=null;if(d?.on){suppress=true;const k=d.b.dataset.k,
 document.addEventListener('pointerup',rel);document.addEventListener('pointercancel',()=>{if(dr?.on){seen.week='';want=true}dr=null;held=false;if(want){want=false;draw()}});
 setInterval(()=>{const n=today();if(n!==T){if(D===T)D=n;T=n;}if(document.activeElement?.type!=='date')paint()},20000);
 /* another tab of the same file */
-addEventListener('storage',e=>{if(e.key!==LS||!e.newValue)return;try{const c=JSON.parse(e.newValue);if(owner&&c.owner!==owner)return;if(sample){E={};sample=false}for(const k in c.E)if(!E[k]||c.E[k].t>E[k].t)E[k]=c.E[k];look();paint()}catch{}});
+addEventListener('storage',e=>{if(e.key!==LS||!e.newValue)return;try{const c=JSON.parse(e.newValue);if(owner&&c.owner!==owner)return;if(sample){E={};sample=false}for(const k in c.E)if(!E[k]||c.E[k].t>E[k].t)E[k]=c.E[k];DX=null;split();look();paint()}catch{}});
 
 /* swipe the week sideways: the days follow the finger, the hours stay put */
 let sw=null;const days=()=>[...document.querySelectorAll('.wh:not(.hrs),.ad,.col')],dx=v=>$('.wg')?.style.setProperty('--dx',v+'px');
@@ -640,7 +706,7 @@ const drop=e=>{if(!nd||e.pointerId!==nd.id||e.type==='lostpointercapture'&&e.tar
 for(const t of['pointerup','pointercancel','lostpointercapture'])NV.addEventListener(t,drop);
 
 look();go(location.hash.slice(1)||'today');
-if(window.claude?.use)connect();else{ready=true;paint()}
+if(window.claude?.use)connect();else{ready=true;paint();sync()}
 </script>
 </body>
 </html>
