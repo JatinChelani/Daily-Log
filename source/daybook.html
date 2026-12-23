@@ -143,6 +143,8 @@ li{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line)}li:f
 .ot{font:800 clamp(32px,8.6vw,52px)/1.12 var(--big);font-stretch:125%;letter-spacing:-.04em;text-transform:uppercase;margin-top:12px;outline:0}
 .os{font-size:16px;max-width:400px;color:color-mix(in srgb,var(--ink) 88%,var(--bg))}
 .ob1{width:100%;text-align:left}label.ob1{color:var(--ink);margin-top:12px}.s-setup input{background:color-mix(in srgb,var(--ink) 13%,var(--bg))!important}
+.si{width:100%;display:flex;flex-direction:column;gap:14px;text-align:left}.si label{color:var(--ink)}.si p{margin:0;min-height:1.5em;font-size:14px;font-weight:600}
+.of .btn.go:not(.pri){background:color-mix(in srgb,var(--ink) 15%,var(--bg));margin-top:8px}
 .tip{font-size:14px;text-align:left;background:color-mix(in srgb,var(--ink) 12%,var(--bg));border-radius:18px;padding:12px 16px}
 .of{margin-top:auto;padding-top:12px;width:100%;display:flex;flex-direction:column;align-items:center;gap:4px}.of .row{gap:20px;flex-wrap:wrap;justify-content:center}
 .pk{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}.pk button{min-height:46px;padding:0 18px 0 14px;border-radius:99px;display:inline-flex;align-items:center;gap:8px;font-weight:600;background:color-mix(in srgb,var(--ink) 15%,var(--bg));transition:transform .16s,background-color .16s}.pk button:active{transform:scale(.95)}.pk .ic{width:15px;height:15px}.pk [aria-pressed=true]{background:var(--ink);color:var(--bg)}
@@ -333,7 +335,7 @@ async function connect(){
    Entries carry u:1 until the account has them. Each round pulls everything after
    the last seq seen, then pushes; the database drops writes older than its own. */
 const SB={url:'https://rvythigtihenurhzdvqu.supabase.co',key:'sb_publishable_eIlyeZ2E1kUvB_IIMUGvVw_ukAOMKtR'},SYNC=!!SB.url&&!window.claude,AK='daybook.auth';
-let au=null,again=false;
+let au=null,again=false,joining=false,isNew=false;
 const readAu=()=>{try{au=JSON.parse(localStorage.getItem(AK)||'null')}catch{au=null}};
 const saveAu=a=>{au=a;try{a?localStorage.setItem(AK,JSON.stringify(a)):localStorage.removeItem(AK)}catch{}};
 const sess=j=>saveAu({at:j.access_token,rt:j.refresh_token,exp:Date.now()+j.expires_in*1000,id:j.user.id,email:j.user.email});
@@ -372,9 +374,10 @@ async function enter(isNew,email,password){
  const j=await api(isNew?'/auth/v1/signup':'/auth/v1/token?grant_type=password',{body:{email,password}});
  if(!j?.access_token)throw{say:'Check your email for a link to confirm your account, then sign in here.'};
  if(owner&&owner!==j.user.id)throw{say:'This device holds a planner from another account. Sign out of it first.'};
- owner=j.user.id;if(!lk)for(const k in E)E[k].u=1;if(!sample)cache();sess(j);$('#dlg').close();toast(isNew?'Account created':'Signed in');paint();await sync();
- if(sample)toast('Signed in. Finish setting up and it will sync.')}
-const signOut=()=>{const n=unsent().length;dialog(`<h2>Sign out?</h2><p>Your planner stays in your account and is removed from this device.</p>${n?`<p><b>${n} ${n===1?'change has':'changes have'} not synced yet and will be lost.</b> Save a backup first.</p>`:''}<div class="row" style="justify-content:end"><button class="btn" value="x">Cancel</button><button class="btn pri" value="out">Sign out</button></div>`,()=>{
+ owner=j.user.id;if(!lk)for(const k in E)E[k].u=1;if(!sample)cache();sess(j);$('#dlg').close();toast(isNew?'Account created':'Signed in');joining=sample;paint();
+ try{await sync()}finally{joining=false;paint()}
+ if(sample&&!isNew)toast('Signed in. Finish setting up and it will sync.')}
+const signOut=()=>{const n=sample?0:unsent().length;dialog(`<h2>Sign out?</h2><p>Your planner stays in your account and is removed from this device.</p>${n?`<p><b>${n} ${n===1?'change has':'changes have'} not synced yet and will be lost.</b> Save a backup first.</p>`:''}<div class="row" style="justify-content:end"><button class="btn" value="x">Cancel</button><button class="btn pri" value="out">Sign out</button></div>`,()=>{
  if(au)fetch(SB.url+'/auth/v1/logout?scope=local',{method:'POST',keepalive:true,headers:{apikey:SB.key,Authorization:'Bearer '+au.at}}).catch(()=>{});
  saveAu(null);try{localStorage.removeItem(LS);sessionStorage.clear()}catch{}location.reload()})};
 if(SYNC){readAu();if(au)note='Checking your account';else if(owner)note='Sign in again to keep syncing. Your changes are kept on this device.';
@@ -463,10 +466,12 @@ const IDEAS=['Read','Walk','Work out','Stretch','Meditate','Journal','Cook at ho
 const PACE=[['water','Water','glasses a day',1,1,20],['move','Movement','minutes a day',5,5,300],['sleep','Sleep','hours a night',.5,4,12],['pages','Reading','pages a day',5,0,300]];
 const Views={
 setup(){if(!ready)return[card('setup','<p class="mut" style="margin:auto">Checking for your saved planner…</p>','hot')];
+ if(joining)return[card('setup','<p class="mut" style="margin:auto">Opening your planner…</p>','hot')];
+ if(SYNC&&!au&&!ob.guest)return[card('setup',`<form data-f="in"><h1 class="ot" id="obh" tabindex="-1">${isNew?'Create <mark>account</mark>':'Your day, <mark>synced</mark>'}</h1><p class="os">${isNew?'Use the same email and password on all your devices.':'Sign in to keep one planner on all your devices.'}</p><div class="si"><label>Email<input id="inmail" type="email" name="email" required autocomplete="username" enterkeyhint="next"></label><label>Password<input id="inpass" type="password" name="password" required minlength="8" autocomplete="${isNew?'new':'current'}-password" enterkeyhint="go"${isNew?' placeholder="At least 8 characters"':''}></label><p id="inerr" role="alert"></p></div><div class="of"><button class="btn pri go">${isNew?'Create account':'Sign In'}</button><button type="button" class="btn go" data-a="guest">Continue as Guest</button><div class="row"><button type="button" class="lk" data-a="restore">Restore a Backup</button><button type="button" class="lk" data-a="inMode">${isNew?'I already have an account':'Create an account'}</button></div><input type="file" id="file" accept=".json,application/json" hidden></div></form>`,'hot')];
  const p=ob.p,s=set(),n=ob.pick.length,step=(t,sub)=>`<div class="when">${ticks((p+1)/3)}<small>Set up</small><b>${p+1} of 3</b></div><h1 class="ot" id="obh" tabindex="-1">${t}</h1><p class="os">${sub}</p>`,
  foot=(t,x='')=>`<div class="of"><button class="btn pri go">${t}</button><div class="row">${p?'<button type="button" class="lk" data-a="obBack">Back</button>':''}${x}<button type="button" class="lk" data-a="obSkip">${p?'Skip the rest':'Skip setup'}</button></div></div>`;
  return[card('setup',`<form data-f="ob">${p===0?step('Plan your <mark>day</mark>','Daybook turns today into one big number: the things you have left. Check them off until it reaches zero.')
-  +`<label class="ob1">What should we call you?<input id="obname" data-o="name" value="${esc(ob.name)}" autocomplete="given-name" enterkeyhint="next" placeholder="Your name"></label>${web&&ios&&!alone()?'<p class="tip"><b>On iPhone?</b> Tap Share, then Add to Home Screen first, and set up in the installed app. It keeps its own data.</p>':''}`+foot('Continue',(SYNC&&!au?'<button type="button" class="lk" data-a="signIn">Sign in</button>':'')+'<button type="button" class="lk" data-a="restore">Restore a backup</button><input type="file" id="file" accept=".json,application/json" hidden>')
+  +`<label class="ob1">What should we call you?<input id="obname" data-o="name" value="${esc(ob.name)}" autocomplete="given-name" enterkeyhint="next" placeholder="Your name"></label>${web&&ios&&!alone()?'<p class="tip"><b>On iPhone?</b> Tap Share, then Add to Home Screen first, and set up in the installed app. It keeps its own data.</p>':''}`+foot('Continue',SYNC?au?'<button type="button" class="lk" data-a="signOut">Sign out</button>':'<button type="button" class="lk" data-a="ungate">Back to sign in</button>':'<button type="button" class="lk" data-a="restore">Restore a backup</button><input type="file" id="file" accept=".json,application/json" hidden>')
  :p===1?step('Pick your <mark>habits</mark>','Choose what you want to repeat every day. You can change the days later.')
   +`<div class="pk">${[...IDEAS,...ob.own].map(h=>{const on=ob.pick.includes(h);return`<button type="button" data-a="obPick" data-k="${esc(h)}" aria-pressed="${on}">${ic(on?'check':'plus')}${esc(h)}</button>`}).join('')}</div><div class="row ob1"><input id="obown" data-keep aria-label="Add your own habit" placeholder="Add your own" enterkeyhint="done" maxlength="60"><button type="button" class="btn rd" data-a="obOwn" aria-label="Add this habit">${ic('plus')}</button></div>`+foot(n?`Continue with ${n}`:'Continue')
  :step('Set your <mark>pace</mark>','These are your daily goals. Rings and bars turn green when you reach them.')
@@ -626,7 +631,8 @@ const obOwn=()=>{const t=(drafts.obown||'').trim();if(!t)return false;const same
 function obDone(){const s=set(),names=[...IDEAS,...ob.own].filter(x=>ob.pick.includes(x));D=T;own({name:ob.name.trim(),look:s.look,water:ob.water,move:ob.move,sleep:ob.sleep,pages:ob.pages});
  names.forEach((t,i)=>put('hab-'+uid(),{t,days:[0,1,2,3,4,5,6],start:T,o:i}));queueMicrotask(()=>{undoS=[]});try{sessionStorage.removeItem('daybook.setup')}catch{}
  history.replaceState(null,'','#today');go('today');navigator.storage?.persist?.();toast(names.length?'Your planner is ready':'Ready. Add your first plan any time.')}
-const A={signIn,signUp,signOut,install:async()=>{const p=ask;ask=null;await p?.prompt();paint()},go:(k,v)=>{D=addD(D,+v);slide=+v;draw()},goT:()=>{slide=D<T?1:-1;D=T;draw()},jump:(k,v)=>{D=v;location.hash='today'},
+const gate=g=>{ob.guest=g;obGo(0)};
+const A={signIn,signUp,signOut,guest:()=>gate(true),ungate:()=>gate(false),inMode:()=>{const m=$('#inmail').value;isNew=!isNew;draw();$('#inmail').value=m;$(m?'#inpass':'#inmail').focus()},install:async()=>{const p=ask;ask=null;await p?.prompt();paint()},go:(k,v)=>{D=addD(D,+v);slide=+v;draw()},goT:()=>{slide=D<T?1:-1;D=T;draw()},jump:(k,v)=>{D=v;location.hash='today'},
  water:(k,v)=>bump('water',40)(+v),move:(k,v)=>bump('move',1440)(+v),pages:(k,v)=>bump('pages',2000)(+v),
  sleep:(k,v)=>setDay(D,y=>{y.sleep=y.sleep?clamp(y.sleep+ +v,0,16):num(set().sleep,8)}),
  mood:(k,v)=>setDay(D,y=>{y.mood=y.mood===+v?null:+v}),energy:(k,v)=>setDay(D,y=>{y.energy=y.energy===+v?null:+v}),
@@ -650,7 +656,9 @@ function clearD(id){delete drafts[id];saveD();const i=document.getElementById(id
 const saveD=()=>{try{sessionStorage.setItem('daybook.drafts',JSON.stringify(drafts))}catch{}};
 document.addEventListener('click',e=>{if(suppress){suppress=false;return}const b=e.target.closest('[data-a]');if(b){if(/^(done|hab|top|task|step)$/.test(b.dataset.a)){just=[b.dataset.a,b.dataset.k];if(b.getAttribute('aria-checked')!=='true')buzz(10)}A[b.dataset.a]?.(b.dataset.k,b.dataset.v);return}
  const c=e.target.closest('.col');if(c){const y=e.clientY-c.getBoundingClientRect().top;evDlg(null,c.dataset.d,clamp(Math.floor(y/23)*30+wkLo*60,0,1410))}});
-document.addEventListener('submit',e=>{const f=e.target.dataset.f;if(!f)return;e.preventDefault();if(f==='ob'){if(document.activeElement?.id==='obown'&&obOwn())return;return A.obNext()}const i=e.target.querySelector('input'),v=i.value.trim();if(!v)return i.focus();clearD(i.id);
+document.addEventListener('submit',e=>{const f=e.target.dataset.f;if(!f)return;e.preventDefault();
+ if(f==='in'){const b=e.target.querySelector('.pri'),err=$('#inerr');if(b.disabled)return;b.disabled=true;err.textContent='';return void enter(isNew,$('#inmail').value.trim(),$('#inpass').value).catch(x=>{b.disabled=false;err.textContent=x.say||why(x)})}
+ if(f==='ob'){if(document.activeElement?.id==='obown'&&obOwn())return;return A.obNext()}const i=e.target.querySelector('input'),v=i.value.trim();if(!v)return i.focus();clearD(i.id);
  if(f==='plan')toast(where(addAny(v,D,true)),1);else if(f==='week')toast(where(addText(/./.test(v)?v:'',T)),1);
  else if(f==='list')put('task-'+uid(),{t:v,o:Date.now()});else if(f==='goal')put('goal-'+uid(),{t:v,o:Date.now(),steps:[]});else if(f==='step')edit(e.target.dataset.k,g=>{(g.steps??=[]).push({t:v,d:0})})});
 function addAny(v,d,stay){const p=parse(v,d,stay);if(!p.date)p.date=d;put('ev-'+uid(),p);return p}
