@@ -251,7 +251,7 @@ dialog form{display:grid;gap:16px}dialog h2{font-size:26px;line-height:1.15}
 @media(max-width:600px){
 main{padding:0 12px calc(100px + env(safe-area-inset-bottom));gap:10px}header{padding:calc(12px + env(safe-area-inset-top)) 16px 12px;min-height:68px}.wg{grid-template-columns:36px repeat(7,minmax(0,1fr))}.wh{font-size:12px;padding:10px 0 8px}.wh b{font-size:15px;padding:3px 6px;border-radius:8px}.hrs{font-size:11px}.hrs span{right:4px}.ad{padding:2px 1px}
 .ev{font-size:11px;line-height:1.2;padding:3px;border-radius:6px;overflow-wrap:anywhere}.ev small{display:none}
-.sl .sv{display:none}.sl .tr{padding-top:0}.chip{position:relative}.chip::after{content:"";position:absolute;inset:-4px 0}.dots{gap:3px}.dots i{width:10px;height:10px}
+.sl .sv{display:none}.sl .tr{padding-top:0}.chip{position:relative}.chip::after{content:"";position:absolute;inset:-4px 0}.dots{gap:3px}.dots i{width:10px;height:10px}.s-hab li{gap:6px}.s-hab .st{min-width:28px}.s-hab .x{width:32px;margin-right:-8px}
 main>*{grid-column:1/-1!important}main>.s-water,main>.s-move{grid-column:span 6!important}.s-water,.s-move{padding:16px}
 .wt{font-size:24px}.wkh{gap:8px}
 nav{top:auto;bottom:max(12px,env(safe-area-inset-bottom));max-width:calc(100vw - 24px)}nav a{width:66px}
@@ -540,7 +540,7 @@ today(){const s=set(),y=day(D),sc=score(D),isT=D===T,ev=evs(D),d=pd(D),m=nowM(),
  const mv=num(y.move),mg=Math.max(1,num(s.move,30));
  out.push(card('move',`${hd('run','Move','Goal '+mg+' min')}<div class="row wrap" style="flex:1;justify-content:space-evenly">${ring(mv/mg,104,mv+'<small>min</small>')}<div style="display:grid;gap:8px"><button class="btn" data-a="move" data-v="10">+10 min</button><div class="row"><button class="btn" style="flex:1;padding:0 12px" data-a="move" data-v="5">+5</button><button class="btn" style="flex:1;padding:0 12px" data-a="move" data-v="-5" aria-label="5 minutes less">−5</button></div></div></div>`));
  const hb=habs(D),rest=all('hab').filter(h=>!hb.some(x=>x.k===h.k));
- const hl=h=>{const q=due(h,D);return`<li>${q?ck(y.hab?.[h.k],'hab',h.k,'Done: '+h.t):'<span style="width:28px"></span>'}<button class="hn ${q?'':'mut'}" data-a="habE" data-k="${esc(h.k)}">${esc(h.t)}</button><span class="dots" title="Last 7 days">${wk.map(x=>`<i class="${day(x).hab?.[h.k]?'on':due(h,x)?'':'na'}"></i>`).join('')}</span><span class="st" title="Streak">${run(h,D)}d</span></li>`};
+ const hl=h=>{const q=due(h,D);return`<li>${q?ck(y.hab?.[h.k],'hab',h.k,'Done: '+h.t):'<span style="width:28px"></span>'}<button class="hn ${q?'':'mut'}" data-a="habE" data-k="${esc(h.k)}">${esc(h.t)}</button><span class="dots" title="Last 7 days">${wk.map(x=>`<i class="${day(x).hab?.[h.k]?'on':due(h,x)?'':'na'}"></i>`).join('')}</span><span class="st" title="Streak">${run(h,D)}d</span>${del('rm',h.k,'Delete habit '+h.t)}</li>`};
  out.push(card('hab',`${hd('loop','Habits',hb.length?hb.filter(h=>y.hab?.[h.k]).length+' of '+hb.length:'')}<ul>${[...hb,...rest].map(hl).join('')||'<li class="mut">No habits yet. Start with one.</li>'}</ul><button class="btn end" data-a="habE" data-k="">${ic('plus')}Add a habit</button>`));
  out.push(mCard('steps',wk),mCard('kcal',wk));
  const ts=all('task'),op=ts.filter(t=>!t.d);
